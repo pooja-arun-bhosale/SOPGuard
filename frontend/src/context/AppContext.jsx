@@ -1,23 +1,30 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  administrator as initialAdmin,
   audits as initialAudits,
   clients,
   employees,
   organization as initialOrganization,
   sopDocuments as initialSops,
   workCategories,
+  administrator as fallbackAdmin,
 } from '../data/mockData';
 import { nextAuditId, nextSopId, todayIso } from '../utils/formatters';
 import { enrichAudit } from '../utils/lookups';
+import { getProfile } from '../api/profile';
 
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [audits, setAudits] = useState(initialAudits);
   const [sopDocuments, setSopDocuments] = useState(initialSops);
-  const [administrator, setAdministrator] = useState(initialAdmin);
   const [organization, setOrganization] = useState(initialOrganization);
+  const [administrator, setAdministrator] = useState(fallbackAdmin);
+
+  useEffect(() => {
+    getProfile()
+      .then(({ name, email, title }) => setAdministrator({ name, email, title }))
+      .catch(() => {});
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -28,6 +35,8 @@ export function AppProvider({ children }) {
       sopDocuments,
       administrator,
       organization,
+      updateAdministrator: setAdministrator,
+      updateOrganization: setOrganization,
       addAudit: (payload) => {
         const audit = {
           id: nextAuditId(audits),
@@ -38,26 +47,23 @@ export function AppProvider({ children }) {
           summary: 'Submitted for QC review against the assigned client SOP.',
           ...payload,
         };
-        setAudits((current) => [audit, ...current]);
+        setAudits((prev) => [audit, ...prev]);
         return audit;
       },
       addSop: (payload) => {
-        const document = {
+        const doc = {
           id: nextSopId(sopDocuments),
           uploadedOn: todayIso(),
           status: 'Active',
           ...payload,
         };
-        setSopDocuments((current) => [document, ...current]);
-        return document;
+        setSopDocuments((prev) => [doc, ...prev]);
+        return doc;
       },
-      updateSopStatus: (id, status) => {
-        setSopDocuments((current) =>
-          current.map((doc) => (doc.id === id ? { ...doc, status } : doc)),
-        );
-      },
-      updateAdministrator: setAdministrator,
-      updateOrganization: setOrganization,
+      updateSopStatus: (id, status) =>
+        setSopDocuments((prev) =>
+          prev.map((doc) => (doc.id === id ? { ...doc, status } : doc)),
+        ),
     }),
     [administrator, audits, organization, sopDocuments],
   );
@@ -66,11 +72,9 @@ export function AppProvider({ children }) {
 }
 
 export function useAppData() {
-  const context = useContext(AppContext);
-  if (!context) {
-    throw new Error('useAppData must be used within AppProvider');
-  }
-  return context;
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useAppData must be used within AppProvider');
+  return ctx;
 }
 
 export function useEnrichedAudits() {
