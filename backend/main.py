@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, select
 
-from models import Administrator, ProfileUpdate, get_db
+from models import Administrator, Client, ProfileUpdate, get_db
 from seed import seed
 
 app = FastAPI(title="SOPGuard API", version="1.0.0")
@@ -26,6 +26,11 @@ def _get_admin(db: Session) -> Administrator:
     if not admin:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Administrator not found.")
     return admin
+
+
+@app.get("/api/clients", response_model=list[Client])
+def get_clients(db: Session = Depends(get_db)):
+    return db.exec(select(Client).where(Client.is_active == True).order_by(Client.name)).all()
 
 
 @app.get("/api/profile", response_model=Administrator)

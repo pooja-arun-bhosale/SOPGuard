@@ -17,12 +17,27 @@ import {
 } from '../components/ui';
 import { SOP_STATUSES } from '../constants';
 import { useAppData } from '../context/AppContext';
+import { useClients } from '../hooks/useClients';
 import { formatDate } from '../utils/formatters';
 import { getClientName } from '../utils/lookups';
 import { SOP_FILE_TYPES, validateFiles, validateSopForm } from '../utils/validation';
 
+function ClientSelect({ clients, loading, error, value, onChange, placeholder = 'Select client' }) {
+  if (error) return <p className="mt-1.5 text-sm text-rose-600">{error}</p>;
+  return (
+    <Select value={value} onChange={onChange} disabled={loading}>
+      <option value="">{loading ? 'Loading clients…' : placeholder}</option>
+      {clients.map((c) => (
+        <option key={c.id} value={String(c.id)}>{c.name}</option>
+      ))}
+    </Select>
+  );
+}
+
 export default function SopLibrary() {
-  const { clients, workCategories, sopDocuments, addSop, updateSopStatus } = useAppData();
+  const { workCategories, sopDocuments, addSop, updateSopStatus } = useAppData();
+  const { clients, loading: clientsLoading, error: clientsError } = useClients();
+
   const [query, setQuery] = useState('');
   const [filterClientId, setFilterClientId] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
@@ -41,9 +56,8 @@ export default function SopLibrary() {
       .map((doc) => ({ ...doc, clientName: getClientName(clients, doc.clientId) }))
       .filter((doc) => {
         const matchesQuery = `${doc.id} ${doc.name} ${doc.clientName} ${doc.fileName}`
-          .toLowerCase()
-          .includes(term);
-        const matchesClient = !filterClientId || doc.clientId === filterClientId;
+          .toLowerCase().includes(term);
+        const matchesClient = !filterClientId || String(doc.clientId) === filterClientId;
         const matchesCategory = !filterCategory || doc.category === filterCategory;
         const matchesStatus = !filterStatus || doc.status === filterStatus;
         return matchesQuery && matchesClient && matchesCategory && matchesStatus;
@@ -58,21 +72,18 @@ export default function SopLibrary() {
     setErrors(formErrors);
     if (Object.keys(formErrors).length) return;
 
-    const document = addSop({
+    const doc = addSop({
       name: name.trim(),
       clientId,
       category,
       version: version.trim() || '1.0',
       fileName: files[0].name,
     });
-    setNotice(`${document.id} uploaded and marked Active.`);
-    setClientId('');
-    setCategory('');
-    setName('');
-    setVersion('');
-    setFiles([]);
-    setErrors({});
+    setNotice(`${doc.id} uploaded and marked Active.`);
+    setClientId(''); setCategory(''); setName(''); setVersion('');
+    setFiles([]); setErrors({});
   };
+
 
   const columns = [
     {
@@ -94,10 +105,7 @@ export default function SopLibrary() {
         <button
           type="button"
           className="text-sm font-medium text-blue-700 transition hover:text-blue-900 hover:underline"
-          onClick={(event) => {
-            event.stopPropagation();
-            updateSopStatus(row.id, row.status === 'Active' ? 'Archived' : 'Active');
-          }}
+          onClick={(e) => { e.stopPropagation(); updateSopStatus(row.id, row.status === 'Active' ? 'Archived' : 'Active'); }}
         >
           {row.status === 'Active' ? 'Archive' : 'Restore'}
         </button>
@@ -120,38 +128,28 @@ export default function SopLibrary() {
           />
           <div className="grid gap-4 px-6 py-6 lg:grid-cols-2">
             <Field label="Client" error={errors.clientId}>
-              <Select value={clientId} onChange={(event) => setClientId(event.target.value)}>
-                <option value="">Select client</option>
-                {clients.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </Select>
+              <ClientSelect
+                clients={clients} loading={clientsLoading} error={clientsError}
+                value={clientId} onChange={(e) => setClientId(e.target.value)}
+              />
             </Field>
             <Field label="Category" error={errors.category}>
-              <Select value={category} onChange={(event) => setCategory(event.target.value)}>
+              <Select value={category} onChange={(e) => setCategory(e.target.value)}>
                 <option value="">Select category</option>
                 {workCategories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
+                  <option key={item} value={item}>{item}</option>
                 ))}
               </Select>
             </Field>
             <Field label="Document name" error={errors.name}>
               <TextInput
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Patient Intake Verification SOP"
               />
             </Field>
             <Field label="Version" hint="(optional)">
-              <TextInput
-                value={version}
-                onChange={(event) => setVersion(event.target.value)}
-                placeholder="e.g. 1.0"
-              />
+              <TextInput value={version} onChange={(e) => setVersion(e.target.value)} placeholder="e.g. 1.0" />
             </Field>
             <div className="lg:col-span-2">
               <p className="mb-2 text-sm font-medium text-slate-700">SOP document</p>
@@ -179,34 +177,27 @@ export default function SopLibrary() {
           label="Search library"
           placeholder="Search by name, client or file"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(e) => setQuery(e.target.value)}
         />
         <Field label="Client">
-          <Select value={filterClientId} onChange={(event) => setFilterClientId(event.target.value)}>
-            <option value="">All clients</option>
-            {clients.map((client) => (
-              <option key={client.id} value={client.id}>
-                {client.name}
-              </option>
-            ))}
-          </Select>
+          <ClientSelect
+            clients={clients} loading={clientsLoading} error={clientsError}
+            value={filterClientId} onChange={(e) => setFilterClientId(e.target.value)}
+            placeholder="All clients"
+          />
         </Field>
         <Field label="Category">
-          <Select value={filterCategory} onChange={(event) => setFilterCategory(event.target.value)}>
+          <Select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
             <option value="">All categories</option>
             {workCategories.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
+              <option key={item} value={item}>{item}</option>
             ))}
           </Select>
         </Field>
         <Field label="Status">
-          <Select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}>
+          <Select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
             <option value="">All statuses</option>
-            {SOP_STATUSES.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
+            {SOP_STATUSES.map((item) => <option key={item}>{item}</option>)}
           </Select>
         </Field>
       </FilterBar>

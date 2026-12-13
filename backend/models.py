@@ -16,6 +16,12 @@ def get_db():
         yield session
 
 
+class Client(SQLModel, table=True):
+    id:        int | None = Field(default=None, primary_key=True)
+    name:      str        = Field(max_length=160, unique=True)
+    is_active: bool       = Field(default=True)
+
+
 class Administrator(SQLModel, table=True):
     id:    int | None = Field(default=None, primary_key=True)
     name:  str        = Field(max_length=120)
