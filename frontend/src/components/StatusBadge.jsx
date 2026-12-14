@@ -14,22 +14,3 @@ export default function StatusBadge({ status }) {
     </span>
   );
 }
-
-const scoreBands = [
-  { min: 90, badge: 'bg-emerald-50 text-emerald-700' },
-  { min: 80, badge: 'bg-blue-50 text-blue-700' },
-  { min: 70, badge: 'bg-amber-50 text-amber-700' },
-  { min: 0, badge: 'bg-rose-50 text-rose-700' },
-];
-
-export function ScorePill({ score }) {
-  if (score == null) return <span className="text-slate-400">—</span>;
-  const band = scoreBands.find((item) => score >= item.min);
-  return (
-    <span
-      className={`inline-flex min-w-10 items-center justify-center rounded-md px-2 py-0.5 text-sm font-semibold tabular-nums ${band.badge}`}
-    >
-      {score}
-    </span>
-  );
-}

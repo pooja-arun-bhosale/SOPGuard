@@ -4,28 +4,27 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  CircleAlert, ClipboardList, Clock3, FilePlus2, Gauge, ShieldCheck,
+  CircleAlert, ClipboardList, Clock3, FilePlus2, ShieldCheck,
 } from 'lucide-react';
 import ChartCard, { ChartTooltip } from '../components/ChartCard';
 import DataTable from '../components/DataTable';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
-import StatusBadge, { ScorePill } from '../components/StatusBadge';
+import StatusBadge from '../components/StatusBadge';
 import { AUDIT_STATUSES, CHART, STATUS_META, primaryButtonClass } from '../constants';
 import { useAudits } from '../hooks/useAudits';
 import { formatDate } from '../utils/formatters';
-import { auditSummary, monthlyScoreTrend } from '../utils/stats';
+import { auditSummary, monthlyAuditTrend } from '../utils/stats';
 
 export default function Dashboard() {
   const { audits, loading } = useAudits();
 
-  // auditSummary uses a.status and a.score — both present in AuditEnriched
   const summary = auditSummary(audits);
   const statusData = AUDIT_STATUSES.map((name) => ({
     name,
     value: { Passed: summary.passed, Failed: summary.failed, 'Pending Review': summary.pending }[name],
   }));
-  const trendData = monthlyScoreTrend(audits);
+  const trendData = monthlyAuditTrend(audits);
 
   const columns = [
     {
@@ -39,7 +38,6 @@ export default function Dashboard() {
     { key: 'employee_name', header: 'Employee' },
     { key: 'category',      header: 'Category' },
     { key: 'audit_date',    header: 'Date', render: (row) => formatDate(row.audit_date) },
-    { key: 'score',  header: 'Score',  align: 'right', render: (row) => <ScorePill score={row.score} /> },
     { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
   ];
 
@@ -47,7 +45,7 @@ export default function Dashboard() {
     <div>
       <PageHeader
         title="Dashboard"
-        description="Monitor QC audit volume, quality scores, and recent review activity."
+        description="Monitor QC audit volume and recent review activity."
         actions={
           <Link to="/new-audit" className={primaryButtonClass}>
             <FilePlus2 size={16} />
@@ -56,46 +54,38 @@ export default function Dashboard() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard index={0} label="Total audits"    value={summary.total}   icon={ClipboardList} tone="blue" />
         <StatCard index={1} label="Passed audits"   value={summary.passed}  icon={ShieldCheck}   tone="emerald" />
         <StatCard index={2} label="Failed audits"   value={summary.failed}  icon={CircleAlert}   tone="rose" />
         <StatCard index={3} label="Pending reviews" value={summary.pending} icon={Clock3}        tone="amber" />
-        <StatCard
-          index={4}
-          label="Average score"
-          value={summary.average}
-          hint="Scored audits only"
-          icon={Gauge}
-          tone="slate"
-        />
       </div>
 
       <div className="mt-5 grid gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2">
           <ChartCard
-            title="Audit score trend"
-            description="Average monthly quality score from scored audits."
+            title="Audit volume trend"
+            description="Total audits submitted per month."
           >
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trendData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="scoreFill" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id="auditFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%"   stopColor={CHART.color} stopOpacity={0.28} />
                     <stop offset="100%" stopColor={CHART.color} stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid {...CHART.grid} />
                 <XAxis dataKey="month" tick={CHART.tick} {...CHART.axis} />
-                <YAxis domain={[0, 100]} tick={CHART.tick} {...CHART.axis} />
-                <Tooltip content={<ChartTooltip suffix=" pts" />} />
+                <YAxis allowDecimals={false} tick={CHART.tick} {...CHART.axis} />
+                <Tooltip content={<ChartTooltip />} />
                 <Area
                   type="monotone"
-                  dataKey="score"
-                  name="Average score"
+                  dataKey="count"
+                  name="Audits"
                   stroke={CHART.color}
                   strokeWidth={2.5}
-                  fill="url(#scoreFill)"
+                  fill="url(#auditFill)"
                   dot={{ r: 3, fill: CHART.color, strokeWidth: 0 }}
                   activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }}
                 />

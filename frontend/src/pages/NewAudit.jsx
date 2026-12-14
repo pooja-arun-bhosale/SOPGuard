@@ -119,7 +119,7 @@ export default function NewAudit() {
         employeeId:    Number(employeeId),
         category,
         sopDocumentId: matchedSop.id,
-        fileNames:     files.map((f) => f.name),
+        files,
         reviewer:      administrator?.name ?? '',
       });
       setSubmitted(audit.audit_id);

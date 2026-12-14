@@ -1,5 +1,7 @@
 """SOPGuard FastAPI backend."""
 from datetime import date
+from io import BytesIO
+import zipfile
 
 from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +11,6 @@ from sqlmodel import Session, select
 from models import (
     Administrator,
     Audit,
-    AuditCreate,
     AuditEnriched,
     AuditRead,
     Client,
@@ -30,11 +31,22 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
-ALLOWED_MIME_TYPES = {
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB per file
+
+# Allowed MIME types for SOP documents
+SOP_MIME_TYPES = {
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/msword": "docx",
+}
+
+# Allowed extensions for employee work files
+WORK_FILE_EXTENSIONS = {".csv", ".xlsx", ".xls", ".pdf"}
+WORK_FILE_MIME_TYPES = {
+    "text/csv",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/pdf",
 }
 
 
@@ -66,21 +78,32 @@ def _next_sop_id(db: Session) -> str:
     return f"SOP-{n:03d}"
 
 
-def _resolve_file_type(filename: str, content_type: str) -> str:
+def _resolve_sop_file_type(filename: str, content_type: str) -> str:
     """Return 'pdf' or 'docx', or raise if unsupported."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext in ("pdf",):
+    if ext == "pdf":
         return "pdf"
     if ext in ("docx", "doc"):
         return "docx"
-    # fall back to MIME
-    mapped = ALLOWED_MIME_TYPES.get(content_type)
+    mapped = SOP_MIME_TYPES.get(content_type)
     if mapped:
         return mapped
     raise HTTPException(
         status.HTTP_422_UNPROCESSABLE_ENTITY,
-        "Only PDF and DOCX files are allowed.",
+        "Only PDF and DOCX files are allowed for SOP documents.",
     )
+
+
+def _validate_work_file(file: UploadFile) -> None:
+    """Raise if the work file is not an allowed type."""
+    ext = ("." + file.filename.rsplit(".", 1)[-1].lower()) if "." in file.filename else ""
+    mime_ok = (file.content_type or "") in WORK_FILE_MIME_TYPES
+    ext_ok  = ext in WORK_FILE_EXTENSIONS
+    if not (mime_ok or ext_ok):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"'{file.filename}' is not an allowed format. Only CSV, XLSX and PDF are accepted.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +195,7 @@ async def upload_sop(
     if file is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A file is required.")
 
-    file_type = _resolve_file_type(file.filename, file.content_type or "")
+    file_type = _resolve_sop_file_type(file.filename, file.content_type or "")
 
     data = await file.read()
     if len(data) > MAX_UPLOAD_BYTES:
@@ -183,7 +206,6 @@ async def upload_sop(
     if len(data) == 0:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Uploaded file is empty.")
 
-    # Validate client exists
     client = db.get(Client, client_id)
     if not client:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Client not found.")
@@ -258,7 +280,6 @@ def _next_audit_id(db: Session) -> str:
 @app.get("/api/audits", response_model=list[AuditEnriched])
 def list_audits(db: Session = Depends(get_db)):
     audits = db.exec(select(Audit).order_by(Audit.audit_date.desc(), Audit.id.desc())).all()
-    # Build lookup maps to avoid N+1 queries
     client_map   = {c.id: c.name for c in db.exec(select(Client)).all()}
     employee_map = {e.id: e.name for e in db.exec(select(Employee)).all()}
     return [
@@ -275,62 +296,103 @@ def list_audits(db: Session = Depends(get_db)):
             status=a.status,
             file_names=a.file_names,
             reviewer=a.reviewer,
-            score=a.score,
-            summary=a.summary,
         )
         for a in audits
     ]
 
+
 @app.post("/api/audits", response_model=AuditRead, status_code=status.HTTP_201_CREATED)
-def create_audit(payload: AuditCreate, db: Session = Depends(get_db)):
-    # Validate client exists
-    client = db.get(Client, payload.client_id)
+async def create_audit(
+    client_id:       int         = Form(...),
+    employee_id:     int         = Form(...),
+    category:        str         = Form(...),
+    sop_document_id: int         = Form(...),
+    reviewer:        str         = Form(""),
+    files:           list[UploadFile] = None,
+    db: Session = Depends(get_db),
+):
+    if not files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload at least one work file.")
+
+    # Validate client
+    client = db.get(Client, client_id)
     if not client:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Client not found.")
 
-    # Validate employee exists and belongs to client
-    employee = db.get(Employee, payload.employee_id)
+    # Validate employee and client membership
+    employee = db.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found.")
-    if employee.client_id != payload.client_id:
+    if employee.client_id != client_id:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "Employee does not belong to the selected client.",
         )
 
-    # Validate SOP exists and is Active
-    sop = db.get(SopDocument, payload.sop_document_id)
+    # Validate SOP
+    sop = db.get(SopDocument, sop_document_id)
     if not sop:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "SOP document not found.")
     if sop.status != "Active":
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "The referenced SOP is not active.",
-        )
-    if sop.client_id != payload.client_id:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "SOP does not belong to the selected client.",
-        )
-    if sop.category != payload.category:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "SOP category does not match the selected work category.",
-        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The referenced SOP is not active.")
+    if sop.client_id != client_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "SOP does not belong to the selected client.")
+    if sop.category != category:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "SOP category does not match the selected work category.")
+
+    # Read and validate every uploaded file
+    file_names_list: list[str] = []
+    file_buffers: list[bytes] = []
+
+    for upload in files:
+        _validate_work_file(upload)
+        data = await upload.read()
+        if len(data) == 0:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"'{upload.filename}' is empty.")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"'{upload.filename}' exceeds the 10 MB limit.",
+            )
+        file_names_list.append(upload.filename)
+        file_buffers.append(data)
+
+    # Pack all files into a single ZIP stored in work_file_data
+    zip_buffer = BytesIO()
+    with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in zip(file_names_list, file_buffers):
+            zf.writestr(name, data)
+    work_file_data = zip_buffer.getvalue()
 
     audit = Audit(
         audit_id=_next_audit_id(db),
-        client_id=payload.client_id,
-        employee_id=payload.employee_id,
-        category=payload.category,
-        sop_document_id=payload.sop_document_id,
+        client_id=client_id,
+        employee_id=employee_id,
+        category=category,
+        sop_document_id=sop_document_id,
         audit_date=date.today(),
         status="Pending Review",
-        file_names=",".join(payload.file_names),
-        reviewer=payload.reviewer,
-        summary="Submitted for QC review against the assigned client SOP.",
+        file_names=",".join(file_names_list),
+        reviewer=reviewer.strip(),
+        work_file_data=work_file_data,
     )
     db.add(audit)
     db.commit()
     db.refresh(audit)
     return audit
+
+
+@app.get("/api/audits/{audit_id}/download")
+def download_audit_files(audit_id: str, db: Session = Depends(get_db)):
+    """Download all work files for an audit as a ZIP archive."""
+    audit = db.exec(select(Audit).where(Audit.audit_id == audit_id)).first()
+    if not audit:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found.")
+    if not audit.work_file_data:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No work files stored for this audit.")
+
+    return Response(
+        content=audit.work_file_data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{audit_id}-work-files.zip"'},
+    )

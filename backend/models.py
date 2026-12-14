@@ -86,26 +86,25 @@ class SopDocumentRead(SQLModel):
 class Audit(SQLModel, table=True):
     __tablename__ = "audits"
 
-    id:              int | None = Field(default=None, primary_key=True)
-    audit_id:        str        = Field(max_length=20, unique=True, index=True)
-    client_id:       int        = Field(foreign_key="client.id", index=True)
-    employee_id:     int        = Field(foreign_key="employee.id", index=True)
-    category:        str        = Field(max_length=100)
-    sop_document_id: int        = Field(foreign_key="sop_documents.id")
-    audit_date:      date       = Field(default_factory=date.today)
-    status:          str        = Field(default="Pending Review", max_length=30)
-    file_names:      str        = Field(default="")             # comma-separated filenames
-    reviewer:        str        = Field(default="", max_length=120)
-    score:           int | None = Field(default=None)
-    summary:         str        = Field(default="")
+    id:              int | None      = Field(default=None, primary_key=True)
+    audit_id:        str             = Field(max_length=20, unique=True, index=True)
+    client_id:       int             = Field(foreign_key="client.id", index=True)
+    employee_id:     int             = Field(foreign_key="employee.id", index=True)
+    category:        str             = Field(max_length=100)
+    sop_document_id: int             = Field(foreign_key="sop_documents.id")
+    audit_date:      date            = Field(default_factory=date.today)
+    status:          str             = Field(default="Pending Review", max_length=30)
+    file_names:      str             = Field(default="")   # comma-separated original filenames
+    reviewer:        str             = Field(default="", max_length=120)
+    work_file_data:  Optional[bytes] = Field(default=None, sa_column=Column("work_file_data", LargeBinary, nullable=True))
 
 
 class AuditCreate(SQLModel):
+    # Fields sent as form fields alongside the uploaded files
     client_id:       int
     employee_id:     int
     category:        str
     sop_document_id: int
-    file_names:      list[str]
     reviewer:        str = ""
 
 
@@ -120,8 +119,6 @@ class AuditRead(SQLModel):
     status:          str
     file_names:      str
     reviewer:        str
-    score:           int | None
-    summary:         str
 
 
 # Enriched read model — includes resolved names for the frontend
@@ -136,7 +133,5 @@ class AuditEnriched(SQLModel):
     sop_document_id: int
     audit_date:      date
     status:          str
-    file_names:      str        # comma-separated
+    file_names:      str   # comma-separated original filenames
     reviewer:        str
-    score:           int | None
-    summary:         str
