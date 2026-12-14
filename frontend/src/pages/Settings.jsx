@@ -8,7 +8,7 @@ import { updateProfile } from '../api/profile';
 export default function Settings() {
   const { administrator, organization, updateAdministrator, updateOrganization } = useAppData();
 
-  const [admin, setAdmin] = useState(administrator);
+  const [admin, setAdmin] = useState(administrator ?? { name: '', email: '' });
   const [saving, setSaving] = useState(false);
   const [adminStatus, setAdminStatus] = useState(null);
 
@@ -44,7 +44,7 @@ export default function Settings() {
         description="Manage the administrator profile and organization details for this SOPGuard workspace."
       />
 
-      <form key={administrator.email} onSubmit={saveAdmin} className="mb-6">
+      <form key={administrator?.email ?? 'profile'} onSubmit={saveAdmin} className="mb-6">
         <Panel>
           <PanelHeader
             title="Administrator profile"

@@ -1,6 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import DashboardLayout from './layouts/DashboardLayout';
-import AuditDetail from './pages/AuditDetail';
 import AuditHistory from './pages/AuditHistory';
 import Dashboard from './pages/Dashboard';
 import NewAudit from './pages/NewAudit';
@@ -15,7 +14,6 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="new-audit" element={<NewAudit />} />
         <Route path="history" element={<AuditHistory />} />
-        <Route path="history/:auditId" element={<AuditDetail />} />
         <Route path="sop-library" element={<SopLibrary />} />
         <Route path="reports" element={<Reports />} />
         <Route path="settings" element={<Settings />} />

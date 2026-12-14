@@ -18,8 +18,8 @@ import {
 import { SOP_STATUSES } from '../constants';
 import { useAppData } from '../context/AppContext';
 import { useClients } from '../hooks/useClients';
+import { useSops } from '../hooks/useSops';
 import { formatDate } from '../utils/formatters';
-import { getClientName } from '../utils/lookups';
 import { SOP_FILE_TYPES, validateFiles, validateSopForm } from '../utils/validation';
 
 function ClientSelect({ clients, loading, error, value, onChange, placeholder = 'Select client' }) {
@@ -35,36 +35,41 @@ function ClientSelect({ clients, loading, error, value, onChange, placeholder = 
 }
 
 export default function SopLibrary() {
-  const { workCategories, sopDocuments, addSop, updateSopStatus } = useAppData();
+  const { workCategories } = useAppData();
   const { clients, loading: clientsLoading, error: clientsError } = useClients();
+  const { sops, loading: sopsLoading, error: sopsError, upload } = useSops();
 
-  const [query, setQuery] = useState('');
+  // Filter state
+  const [query, setQuery]               = useState('');
   const [filterClientId, setFilterClientId] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [category, setCategory] = useState('');
-  const [name, setName] = useState('');
-  const [version, setVersion] = useState('');
-  const [files, setFiles] = useState([]);
-  const [errors, setErrors] = useState({});
-  const [notice, setNotice] = useState('');
+  const [filterStatus, setFilterStatus]     = useState('');
+
+  // Upload form state
+  const [clientId, setClientId]   = useState('');
+  const [category, setCategory]   = useState('');
+  const [name, setName]           = useState('');
+  const [version, setVersion]     = useState('');
+  const [files, setFiles]         = useState([]);
+  const [errors, setErrors]       = useState({});
+  const [notice, setNotice]       = useState('');
+  const [uploading, setUploading] = useState(false);
 
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return sopDocuments
-      .map((doc) => ({ ...doc, clientName: getClientName(clients, doc.clientId) }))
+    return sops
+      .map((doc) => ({ ...doc, clientName: clients.find((c) => c.id === doc.client_id)?.name ?? 'Unknown client' }))
       .filter((doc) => {
-        const matchesQuery = `${doc.id} ${doc.name} ${doc.clientName} ${doc.fileName}`
+        const matchesQuery = `${doc.sop_id} ${doc.name} ${doc.clientName} ${doc.file_name}`
           .toLowerCase().includes(term);
-        const matchesClient = !filterClientId || String(doc.clientId) === filterClientId;
+        const matchesClient   = !filterClientId || String(doc.client_id) === filterClientId;
         const matchesCategory = !filterCategory || doc.category === filterCategory;
-        const matchesStatus = !filterStatus || doc.status === filterStatus;
+        const matchesStatus   = !filterStatus   || doc.status === filterStatus;
         return matchesQuery && matchesClient && matchesCategory && matchesStatus;
       });
-  }, [clients, filterCategory, filterClientId, filterStatus, query, sopDocuments]);
+  }, [clients, filterCategory, filterClientId, filterStatus, query, sops]);
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
     const fileErrors = validateFiles(files, SOP_FILE_TYPES);
     const formErrors = validateSopForm({ clientId, category, name, files });
@@ -72,45 +77,54 @@ export default function SopLibrary() {
     setErrors(formErrors);
     if (Object.keys(formErrors).length) return;
 
-    const doc = addSop({
-      name: name.trim(),
-      clientId,
-      category,
-      version: version.trim() || '1.0',
-      fileName: files[0].name,
-    });
-    setNotice(`${doc.id} uploaded and marked Active.`);
-    setClientId(''); setCategory(''); setName(''); setVersion('');
-    setFiles([]); setErrors({});
+    setUploading(true);
+    setNotice('');
+    try {
+      const doc = await upload({
+        clientId,
+        name: name.trim(),
+        category,
+        version: version.trim() || '1.0',
+        file: files[0],
+      });
+      setNotice(`${doc.sop_id} uploaded and marked Active.`);
+      setClientId(''); setCategory(''); setName(''); setVersion('');
+      setFiles([]); setErrors({});
+    } catch (err) {
+      setErrors({ submit: err.message });
+    } finally {
+      setUploading(false);
+    }
   };
 
 
   const columns = [
     {
-      key: 'id',
+      key: 'sop_id',
       header: 'SOP ID',
-      render: (row) => <span className="font-mono text-[13px] font-medium text-slate-900">{row.id}</span>,
+      render: (row) => (
+        <span className="font-mono text-[13px] font-medium text-slate-900">{row.sop_id}</span>
+      ),
     },
     { key: 'name', header: 'Document', className: 'font-medium text-slate-900' },
     { key: 'clientName', header: 'Client' },
     { key: 'category', header: 'Category' },
-    { key: 'version', header: 'Version', render: (row) => <span className="tabular-nums">v{row.version}</span> },
-    { key: 'uploadedOn', header: 'Uploaded', render: (row) => formatDate(row.uploadedOn) },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
     {
-      key: 'action',
-      header: '',
-      align: 'right',
-      render: (row) => (
-        <button
-          type="button"
-          className="text-sm font-medium text-blue-700 transition hover:text-blue-900 hover:underline"
-          onClick={(e) => { e.stopPropagation(); updateSopStatus(row.id, row.status === 'Active' ? 'Archived' : 'Active'); }}
-        >
-          {row.status === 'Active' ? 'Archive' : 'Restore'}
-        </button>
-      ),
+      key: 'version',
+      header: 'Version',
+      render: (row) => <span className="tabular-nums">v{row.version}</span>,
     },
+    {
+      key: 'uploaded_on',
+      header: 'Uploaded',
+      render: (row) => formatDate(row.uploaded_on),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => <StatusBadge status={row.status} />,
+    },
+
   ];
 
   return (
@@ -149,7 +163,11 @@ export default function SopLibrary() {
               />
             </Field>
             <Field label="Version" hint="(optional)">
-              <TextInput value={version} onChange={(e) => setVersion(e.target.value)} placeholder="e.g. 1.0" />
+              <TextInput
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="e.g. 1.0"
+              />
             </Field>
             <div className="lg:col-span-2">
               <p className="mb-2 text-sm font-medium text-slate-700">SOP document</p>
@@ -162,9 +180,18 @@ export default function SopLibrary() {
                 error={errors.files}
               />
             </div>
-            {notice ? <div className="lg:col-span-2"><Notice>{notice}</Notice></div> : null}
+            {notice ? (
+              <div className="lg:col-span-2"><Notice>{notice}</Notice></div>
+            ) : null}
+            {errors.submit ? (
+              <div className="lg:col-span-2">
+                <p className="text-sm text-rose-600">{errors.submit}</p>
+              </div>
+            ) : null}
             <div className="flex justify-end lg:col-span-2">
-              <PrimaryButton type="submit">Upload SOP</PrimaryButton>
+              <PrimaryButton type="submit" disabled={uploading}>
+                {uploading ? 'Uploading…' : 'Upload SOP'}
+              </PrimaryButton>
             </div>
           </div>
         </Panel>
@@ -202,7 +229,17 @@ export default function SopLibrary() {
         </Field>
       </FilterBar>
 
-      <DataTable columns={columns} rows={rows} emptyMessage="No SOP documents match this search." />
+      {sopsError ? (
+        <p className="mt-4 text-sm text-rose-600">{sopsError}</p>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={rows}
+          emptyMessage={
+            sopsLoading ? 'Loading SOP documents…' : 'No SOP documents match this search.'
+          }
+        />
+      )}
     </div>
   );
 }

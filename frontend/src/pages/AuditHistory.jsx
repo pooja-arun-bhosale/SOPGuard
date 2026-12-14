@@ -1,64 +1,69 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import DataTable from '../components/DataTable';
 import PageHeader from '../components/PageHeader';
-import StatusBadge, { ScorePill } from '../components/StatusBadge';
+import StatusBadge from '../components/StatusBadge';
 import { Field, FilterBar, SearchField, Select } from '../components/ui';
 import { AUDIT_STATUSES } from '../constants';
-import { useAppData, useEnrichedAudits } from '../context/AppContext';
+import { useAudits } from '../hooks/useAudits';
+import { useClients } from '../hooks/useClients';
 import { formatDate } from '../utils/formatters';
 
 export default function AuditHistory() {
-  const navigate = useNavigate();
-  const { clients, employees } = useAppData();
-  const enriched = useEnrichedAudits();
-  const [query, setQuery] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [status, setStatus] = useState('');
-  const [employeeId, setEmployeeId] = useState('');
+  const { audits, loading, error } = useAudits();
+  const { clients } = useClients();
 
-  const filteredEmployees = clientId
-    ? employees.filter((employee) => employee.clientId === clientId)
-    : employees;
+  const [query, setQuery]           = useState('');
+  const [filterClientId, setFilterClientId] = useState('');
+  const [filterStatus, setFilterStatus]     = useState('');
+  const [filterEmployeeId, setFilterEmployeeId] = useState('');
 
-  const rows = enriched.filter((audit) => {
-    const haystack = `${audit.id} ${audit.clientName} ${audit.employeeName}`.toLowerCase();
-    const matchesQuery = haystack.includes(query.trim().toLowerCase());
-    const matchesClient = !clientId || audit.clientId === clientId;
-    const matchesStatus = !status || audit.status === status;
-    const matchesEmployee = !employeeId || audit.employeeId === employeeId;
-    return matchesQuery && matchesClient && matchesStatus && matchesEmployee;
-  });
+  // Build the employee list for the dropdown from audits already in memory.
+  // When a client is selected, scope to that client's employees only.
+  const employeeOptions = useMemo(() => {
+    const seen = new Map();
+    audits.forEach((a) => {
+      if (filterClientId && String(a.client_id) !== filterClientId) return;
+      if (!seen.has(a.employee_id)) {
+        seen.set(a.employee_id, a.employee_name);
+      }
+    });
+    return Array.from(seen.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [audits, filterClientId]);
+
+  const rows = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return audits.filter((a) => {
+      const haystack = `${a.audit_id} ${a.client_name} ${a.employee_name}`.toLowerCase();
+      const matchesQuery    = haystack.includes(term);
+      const matchesClient   = !filterClientId   || String(a.client_id)   === filterClientId;
+      const matchesStatus   = !filterStatus     || a.status              === filterStatus;
+      const matchesEmployee = !filterEmployeeId || String(a.employee_id) === filterEmployeeId;
+      return matchesQuery && matchesClient && matchesStatus && matchesEmployee;
+    });
+  }, [audits, filterClientId, filterEmployeeId, filterStatus, query]);
 
   const columns = [
     {
-      key: 'id',
+      key: 'audit_id',
       header: 'Audit ID',
-      render: (row) => <span className="font-mono text-[13px] font-medium text-slate-900">{row.id}</span>,
-    },
-    { key: 'clientName', header: 'Client', className: 'font-medium text-slate-900' },
-    { key: 'employeeName', header: 'Employee' },
-    { key: 'category', header: 'Category' },
-    { key: 'date', header: 'Date', render: (row) => formatDate(row.date) },
-    { key: 'score', header: 'Score', align: 'right', render: (row) => <ScorePill score={row.score} /> },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
-    {
-      key: 'view',
-      header: '',
-      render: () => (
-        <span className="flex items-center justify-end gap-0.5 text-sm font-medium text-blue-700 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-          View <ChevronRight size={15} />
-        </span>
+      render: (row) => (
+        <span className="font-mono text-[13px] font-medium text-slate-900">{row.audit_id}</span>
       ),
     },
+    { key: 'client_name',   header: 'Client',   className: 'font-medium text-slate-900' },
+    { key: 'employee_name', header: 'Employee' },
+    { key: 'category',      header: 'Category' },
+    { key: 'audit_date',    header: 'Date', render: (row) => formatDate(row.audit_date) },
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
   ];
 
   return (
     <div>
       <PageHeader
         title="Audit History"
-        description="Search and filter submitted QC audits. Select a row to open the record."
+        description="Search and filter submitted QC audits."
       />
 
       <FilterBar>
@@ -66,50 +71,44 @@ export default function AuditHistory() {
           label="Search"
           placeholder="Audit ID, client or employee"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(e) => setQuery(e.target.value)}
         />
         <Field label="Client">
           <Select
-            value={clientId}
-            onChange={(event) => {
-              setClientId(event.target.value);
-              setEmployeeId('');
-            }}
+            value={filterClientId}
+            onChange={(e) => { setFilterClientId(e.target.value); setFilterEmployeeId(''); }}
           >
             <option value="">All clients</option>
-            {clients.map((client) => (
-              <option key={client.id} value={client.id}>
-                {client.name}
-              </option>
+            {clients.map((c) => (
+              <option key={c.id} value={String(c.id)}>{c.name}</option>
             ))}
           </Select>
         </Field>
         <Field label="Status">
-          <Select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <Select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
             <option value="">All statuses</option>
-            {AUDIT_STATUSES.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
+            {AUDIT_STATUSES.map((s) => <option key={s}>{s}</option>)}
           </Select>
         </Field>
         <Field label="Employee">
-          <Select value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+          <Select value={filterEmployeeId} onChange={(e) => setFilterEmployeeId(e.target.value)}>
             <option value="">All employees</option>
-            {filteredEmployees.map((employee) => (
-              <option key={employee.id} value={employee.id}>
-                {employee.name}
-              </option>
+            {employeeOptions.map((emp) => (
+              <option key={emp.id} value={String(emp.id)}>{emp.name}</option>
             ))}
           </Select>
         </Field>
       </FilterBar>
 
-      <DataTable
-        columns={columns}
-        rows={rows}
-        emptyMessage="No audits match the current filters."
-        onRowClick={(row) => navigate(`/history/${row.id}`)}
-      />
+      {error ? (
+        <p className="mt-4 text-sm text-rose-600">{error}</p>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={rows}
+          emptyMessage={loading ? 'Loading audits…' : 'No audits match the current filters.'}
+        />
+      )}
     </div>
   );
 }

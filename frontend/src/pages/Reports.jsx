@@ -1,12 +1,6 @@
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+  Bar, BarChart, CartesianGrid, Cell,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { CircleCheck, CircleX, ClipboardList, Gauge } from 'lucide-react';
 import ChartCard, { ChartTooltip } from '../components/ChartCard';
@@ -16,44 +10,61 @@ import StatCard from '../components/StatCard';
 import { ScorePill } from '../components/StatusBadge';
 import { SectionTitle } from '../components/ui';
 import { CHART } from '../constants';
-import { useAppData } from '../context/AppContext';
-import { getClientName, getEmployeeName } from '../utils/lookups';
-import { auditSummary, groupScores, scoreDistribution } from '../utils/stats';
+import { useAudits } from '../hooks/useAudits';
+import { auditSummary, scoreDistribution } from '../utils/stats';
+
+// Group AuditEnriched records by a string key already present on each record
+function groupByName(audits, getKey) {
+  const groups = new Map();
+  audits.forEach((a) => {
+    const key = getKey(a);
+    if (!groups.has(key)) {
+      groups.set(key, { name: key, scores: [], passed: 0, failed: 0, pending: 0 });
+    }
+    const g = groups.get(key);
+    if (typeof a.score === 'number') g.scores.push(a.score);
+    if (a.status === 'Passed')         g.passed  += 1;
+    if (a.status === 'Failed')         g.failed  += 1;
+    if (a.status === 'Pending Review') g.pending += 1;
+  });
+  return Array.from(groups.values()).map((g) => ({
+    ...g,
+    audits:   g.passed + g.failed + g.pending,
+    avgScore: g.scores.length
+      ? Math.round(g.scores.reduce((s, v) => s + v, 0) / g.scores.length)
+      : 0,
+  }));
+}
 
 export default function Reports() {
-  const { audits, clients, employees } = useAppData();
-  const summary = auditSummary(audits);
-  const clientPerf = groupScores(
-    audits,
-    (audit) => audit.clientId,
-    (id) => getClientName(clients, id),
-  ).sort((a, b) => b.avgScore - a.avgScore);
-  const employeePerf = groupScores(
-    audits,
-    (audit) => audit.employeeId,
-    (id) => getEmployeeName(employees, id),
-  ).sort((a, b) => b.avgScore - a.avgScore);
+  const { audits } = useAudits();
+
+  const summary      = auditSummary(audits);
+  const clientPerf   = groupByName(audits, (a) => a.client_name).sort((a, b) => b.avgScore - a.avgScore);
+  const employeePerf = groupByName(audits, (a) => a.employee_name).sort((a, b) => b.avgScore - a.avgScore);
 
   const scoreBuckets = scoreDistribution(audits).map((bucket) => ({
     ...bucket,
-    fill: bucket.range === '90–100' ? '#10B981' : bucket.range === 'Below 70' ? '#F43F5E' : '#2563EB',
+    fill: bucket.range === '90–100'   ? '#10B981'
+        : bucket.range === 'Below 70' ? '#F43F5E'
+        : '#2563EB',
   }));
 
   const clientColumns = [
-    { key: 'name', header: 'Client', className: 'font-medium text-slate-900' },
-    { key: 'audits', header: 'Audits', align: 'right' },
-    { key: 'avgScore', header: 'Avg. score', align: 'right', render: (row) => <ScorePill score={row.avgScore} /> },
-    { key: 'passed', header: 'Passed', align: 'right' },
-    { key: 'failed', header: 'Failed', align: 'right' },
-    { key: 'pending', header: 'Pending', align: 'right' },
+    { key: 'name',     header: 'Client',      className: 'font-medium text-slate-900' },
+    { key: 'audits',   header: 'Audits',      align: 'right' },
+    { key: 'avgScore', header: 'Avg. score',  align: 'right', render: (row) => <ScorePill score={row.avgScore} /> },
+    { key: 'passed',   header: 'Passed',      align: 'right' },
+    { key: 'failed',   header: 'Failed',      align: 'right' },
+    { key: 'pending',  header: 'Pending',     align: 'right' },
   ];
 
   const employeeColumns = [
-    { key: 'name', header: 'Employee', className: 'font-medium text-slate-900' },
-    { key: 'audits', header: 'Audits', align: 'right' },
-    { key: 'avgScore', header: 'Avg. score', align: 'right', render: (row) => <ScorePill score={row.avgScore} /> },
-    { key: 'passed', header: 'Passed', align: 'right' },
-    { key: 'failed', header: 'Failed', align: 'right' },
+    { key: 'name',     header: 'Employee',    className: 'font-medium text-slate-900' },
+    { key: 'audits',   header: 'Audits',      align: 'right' },
+    { key: 'avgScore', header: 'Avg. score',  align: 'right', render: (row) => <ScorePill score={row.avgScore} /> },
+    { key: 'passed',   header: 'Passed',      align: 'right' },
+    { key: 'failed',   header: 'Failed',      align: 'right' },
   ];
 
   return (
@@ -64,10 +75,10 @@ export default function Reports() {
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard index={0} label="Audits reviewed" value={summary.total} icon={ClipboardList} tone="blue" />
-        <StatCard index={1} label="Pass rate" value={`${summary.passRate}%`} icon={CircleCheck} tone="emerald" />
-        <StatCard index={2} label="Fail rate" value={`${summary.failRate}%`} icon={CircleX} tone="rose" />
-        <StatCard index={3} label="Average score" value={summary.average} icon={Gauge} tone="slate" />
+        <StatCard index={0} label="Audits reviewed" value={summary.total}        icon={ClipboardList} tone="blue" />
+        <StatCard index={1} label="Pass rate"        value={`${summary.passRate}%`} icon={CircleCheck}   tone="emerald" />
+        <StatCard index={2} label="Fail rate"        value={`${summary.failRate}%`} icon={CircleX}       tone="rose" />
+        <StatCard index={3} label="Average score"    value={summary.average}     icon={Gauge}         tone="slate" />
       </div>
 
       <div className="mt-5 grid gap-4 xl:grid-cols-2">

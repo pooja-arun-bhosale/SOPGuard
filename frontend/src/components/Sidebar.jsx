@@ -97,16 +97,18 @@ export default function Sidebar() {
       </nav>
 
       <div className="border-t border-white/10 px-4 py-4">
-        <div className="flex items-center gap-3">
-          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-semibold">
-            {initials(administrator.name)}
-            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-900 bg-emerald-400" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium">{administrator.name}</p>
-            <p className="truncate text-xs text-slate-500">{administrator.title}</p>
+        {administrator && (
+          <div className="flex items-center gap-3">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-semibold">
+              {initials(administrator.name)}
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-900 bg-emerald-400" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{administrator.name}</p>
+              <p className="truncate text-xs text-slate-500">{administrator.title}</p>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </aside>
   );
