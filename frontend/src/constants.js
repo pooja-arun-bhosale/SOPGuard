@@ -1,6 +1,6 @@
 export const QC_ROLE = 'QC Manager';
 
-export const AUDIT_STATUSES = ['Passed', 'Failed', 'Pending Review'];
+export const AUDIT_STATUSES = ['Passed', 'Failed', 'Pending Review', 'Completed'];
 export const SOP_STATUSES = ['Active', 'Archived'];
 
 export const STATUS_META = {
@@ -18,6 +18,11 @@ export const STATUS_META = {
     badge: 'bg-amber-50 text-amber-700 ring-amber-600/25',
     dot: 'bg-amber-500',
     chart: '#F59E0B',
+  },
+  Completed: {
+    badge: 'bg-violet-50 text-violet-700 ring-violet-600/20',
+    dot: 'bg-violet-500',
+    chart: '#7C3AED',
   },
   Active: {
     badge: 'bg-blue-50 text-blue-700 ring-blue-600/20',

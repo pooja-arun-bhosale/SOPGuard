@@ -3,9 +3,10 @@ from datetime import date
 from io import BytesIO
 import zipfile
 
-from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from models import (
@@ -13,6 +14,8 @@ from models import (
     Audit,
     AuditEnriched,
     AuditRead,
+    AuditResult,
+    AuditResultRead,
     Client,
     Employee,
     ProfileUpdate,
@@ -21,6 +24,7 @@ from models import (
     get_db,
 )
 from seed import seed
+from evaluate import run_evaluation
 
 app = FastAPI(title="SOPGuard API", version="1.0.0")
 
@@ -40,7 +44,7 @@ SOP_MIME_TYPES = {
     "application/msword": "docx",
 }
 
-# Allowed extensions for employee work files
+# Allowed extensions / MIME types for employee work files
 WORK_FILE_EXTENSIONS = {".csv", ".xlsx", ".xls", ".pdf"}
 WORK_FILE_MIME_TYPES = {
     "text/csv",
@@ -67,14 +71,15 @@ def _get_admin(db: Session) -> Administrator:
 
 
 def _next_sop_id(db: Session) -> str:
-    rows = db.exec(select(SopDocument.sop_id)).all()
-    nums = []
-    for sid in rows:
+    """Generate the next SOP ID using a MAX query instead of a full table scan."""
+    row = db.exec(select(func.max(SopDocument.sop_id))).first()
+    if row:
         try:
-            nums.append(int(sid.split("-")[1]))
-        except (IndexError, ValueError):
-            pass
-    n = max(nums, default=0) + 1
+            n = int(row.split("-")[1]) + 1
+        except (IndexError, ValueError, AttributeError):
+            n = 1
+    else:
+        n = 1
     return f"SOP-{n:03d}"
 
 
@@ -104,6 +109,24 @@ def _validate_work_file(file: UploadFile) -> None:
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"'{file.filename}' is not an allowed format. Only CSV, XLSX and PDF are accepted.",
         )
+
+
+def _enrich_audit(a: Audit, client_map: dict, employee_map: dict, score_map: dict) -> AuditEnriched:
+    return AuditEnriched(
+        id=a.id,
+        audit_id=a.audit_id,
+        client_id=a.client_id,
+        client_name=client_map.get(a.client_id, "Unknown client"),
+        employee_id=a.employee_id,
+        employee_name=employee_map.get(a.employee_id, "Unknown employee"),
+        category=a.category,
+        sop_document_id=a.sop_document_id,
+        audit_date=a.audit_date,
+        status=a.status,
+        file_names=a.file_names,
+        reviewer=a.reviewer,
+        score=score_map.get(a.id),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -265,50 +288,48 @@ def update_sop_status(sop_id: str, db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 def _next_audit_id(db: Session) -> str:
-    year = date.today().year
-    rows = db.exec(select(Audit.audit_id).where(Audit.audit_id.startswith(f"AUD-{year}"))).all()
-    nums = []
-    for aid in rows:
+    """Generate the next audit ID for the current year using a MAX query."""
+    year   = date.today().year
+    prefix = f"AUD-{year}-"
+    row    = db.exec(
+        select(func.max(Audit.audit_id)).where(Audit.audit_id.startswith(prefix))
+    ).first()
+    if row:
         try:
-            nums.append(int(aid.split("-")[2]))
-        except (IndexError, ValueError):
-            pass
-    n = max(nums, default=0) + 1
-    return f"AUD-{year}-{n:04d}"
+            n = int(row.split("-")[2]) + 1
+        except (IndexError, ValueError, AttributeError):
+            n = 1
+    else:
+        n = 1
+    return f"{prefix}{n:04d}"
 
 
 @app.get("/api/audits", response_model=list[AuditEnriched])
 def list_audits(db: Session = Depends(get_db)):
-    audits = db.exec(select(Audit).order_by(Audit.audit_date.desc(), Audit.id.desc())).all()
+    audits       = db.exec(select(Audit).order_by(Audit.audit_date.desc(), Audit.id.desc())).all()
     client_map   = {c.id: c.name for c in db.exec(select(Client)).all()}
     employee_map = {e.id: e.name for e in db.exec(select(Employee)).all()}
-    return [
-        AuditEnriched(
-            id=a.id,
-            audit_id=a.audit_id,
-            client_id=a.client_id,
-            client_name=client_map.get(a.client_id, "Unknown client"),
-            employee_id=a.employee_id,
-            employee_name=employee_map.get(a.employee_id, "Unknown employee"),
-            category=a.category,
-            sop_document_id=a.sop_document_id,
-            audit_date=a.audit_date,
-            status=a.status,
-            file_names=a.file_names,
-            reviewer=a.reviewer,
-        )
-        for a in audits
-    ]
+    # Fetch only the two columns needed — avoids loading JSONB findings blobs
+    score_map: dict[int, int | None] = {
+        r.audit_id: r.score
+        for r in db.exec(
+            select(AuditResult.audit_id, AuditResult.score).where(
+                AuditResult.error_message.is_(None)
+            )
+        ).all()
+    }
+    return [_enrich_audit(a, client_map, employee_map, score_map) for a in audits]
 
 
 @app.post("/api/audits", response_model=AuditRead, status_code=status.HTTP_201_CREATED)
 async def create_audit(
-    client_id:       int         = Form(...),
-    employee_id:     int         = Form(...),
-    category:        str         = Form(...),
-    sop_document_id: int         = Form(...),
-    reviewer:        str         = Form(""),
-    files:           list[UploadFile] = None,
+    background_tasks: BackgroundTasks,
+    client_id:        int              = Form(...),
+    employee_id:      int              = Form(...),
+    category:         str              = Form(...),
+    sop_document_id:  int              = Form(...),
+    reviewer:         str              = Form(""),
+    files:            list[UploadFile] = None,
     db: Session = Depends(get_db),
 ):
     if not files:
@@ -342,7 +363,7 @@ async def create_audit(
 
     # Read and validate every uploaded file
     file_names_list: list[str] = []
-    file_buffers: list[bytes] = []
+    file_buffers:    list[bytes] = []
 
     for upload in files:
         _validate_work_file(upload)
@@ -379,7 +400,30 @@ async def create_audit(
     db.add(audit)
     db.commit()
     db.refresh(audit)
+
+    # Trigger evaluation in the background — does not block the HTTP response
+    audit_pk = audit.id
+    background_tasks.add_task(run_evaluation, audit_pk)
+
     return audit
+
+
+@app.get("/api/audits/{audit_id}/result", response_model=AuditResultRead)
+def get_audit_result(audit_id: str, db: Session = Depends(get_db)):
+    """Return the evaluation result for a completed audit."""
+    audit = db.exec(select(Audit).where(Audit.audit_id == audit_id)).first()
+    if not audit:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found.")
+
+    result = db.exec(
+        select(AuditResult).where(AuditResult.audit_id == audit.id)
+    ).first()
+    if not result:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Evaluation result not yet available. The audit may still be processing.",
+        )
+    return result
 
 
 @app.get("/api/audits/{audit_id}/download")

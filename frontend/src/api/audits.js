@@ -23,6 +23,20 @@ export async function submitAudit({ clientId, employeeId, category, sopDocumentI
   return res.json();
 }
 
+/**
+ * Fetch the full evaluation result for one audit.
+ * Returns null when the result is not yet available (404).
+ *
+ * @param {string} auditId  - the string audit ID, e.g. "AUD-2025-0001"
+ */
+export async function getAuditResult(auditId) {
+  const res = await fetch(`/api/audits/${auditId}/result`);
+  if (res.status === 404) return null;
+  await handleResponse(res);
+  return res.json();
+}
+
+/** Returns the URL to download all work files for an audit as a ZIP. */
 export function downloadAuditFilesUrl(auditId) {
   return `/api/audits/${auditId}/download`;
 }
